@@ -1,4 +1,4 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 // TODO: nested arguments are not correctly overriden by the parameters file?
 // params.args.clustering.method = 'k_means' // default clustering method
@@ -35,9 +35,6 @@ workflow {
     } else if ( params.mode == 'normal' || params.mode == 'lbp_only' ) {
         NormalPipeline()
     } else {
-        log.error("""
-        Used unknown or unsupported mode: `${params.mode}`. 
-        Currently available execution modes are: lbp_only, lbp_tsv, normal, grid 
-        """)
+        error "Unknown or unsupported mode: `${params.mode}`. Available execution modes are: lbp_only, lbp_tsv, normal, grid"
     }
 }

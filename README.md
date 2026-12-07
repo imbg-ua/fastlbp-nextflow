@@ -7,7 +7,15 @@ The pipeline supports the following modes:
 - **MultiImage** to process a set of images.
 
 ## Requirements
-**(to be completed)**
+- [Nextflow](https://www.nextflow.io/) >= 24.04
+- conda/mamba (the `conda` and `mamba` profiles create the environment from `envs/environment.yaml`)
+
+> [!NOTE]
+> The pipeline is written in the legacy Nextflow DSL2 syntax. Starting from Nextflow 25.10 the strict
+> syntax parser is enabled by default, so on newer versions run the pipeline with the legacy parser:
+> ```bash
+> export NXF_SYNTAX_PARSER=v1
+> ```
 
 ## How to use
 
@@ -62,4 +70,25 @@ nextflow run main.nf -profile conda --mode lbp_tsv --lbp_runs_tsv modules/featur
 Use LSF configuration file to run pipeline on an LSF cluster.
 ```bash
 nextflow run main.nf -profile conda -params-file templates/multiple_images.yaml -c lsf_config.config --mode lbp_only
+```
+
+## Testing
+
+Unit tests for the Python scripts in `bin/` use `pytest` and run in the pipeline environment:
+
+```bash
+conda env create -f envs/environment.yaml   # creates `workflow_environment`
+conda activate workflow_environment
+pip install pytest
+pytest
+```
+
+`tests/generate_test_data.py` creates a small synthetic dataset (textured image, integer and RGB
+annotations) that can be used to quickly run the pipeline end to end in every mode, e.g.:
+
+```bash
+python tests/generate_test_data.py /tmp/flbp_test --n_images 2
+nextflow run main.nf -profile conda --mode normal \
+    --img_path /tmp/flbp_test/images/img_0.png --mask auto --background_color light \
+    --args.lbp.patchsize 10 --outdir /tmp/flbp_test/outdir
 ```

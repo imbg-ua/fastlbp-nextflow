@@ -1,4 +1,4 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 // this workflow works correctly only with the fair directive is set to true
 params.fair = true
@@ -7,7 +7,6 @@ params.lbp_runs_tsv = ''
 include { checkNextflowVersion;
           get_param_value_from_param_str } from '../../lib/nf/utils'
 
-// TODO: make sure there is no circular dependency
 include { convert_annotations_to_binmask;
           fastlbp;
           get_tissue_mask;
@@ -26,9 +25,7 @@ checkNextflowVersion()
 // similarly to the grid search mode
 workflow MultiImageLBPTSV {
     if ( !params.lbp_runs_tsv ) {
-        log.error("""
-        Provide lbp_runs_tsv parameter to run the pipeline in the LBP-only tsv mode. 
-        """)
+        error "Provide the `lbp_runs_tsv` parameter to run the pipeline in the LBP-only tsv mode."
     }
 
     def lbp_runs_tsv = Channel.fromPath(params.lbp_runs_tsv)
@@ -62,6 +59,9 @@ workflow MultiImageLBPTSV {
     
     convert_annotations_to_binmask(convert_me_to_binmask.convert_to_binmask_ch)
     
+    // NOTE: `merge` pairs items by emission order, which is only reliable because
+    // the `fair` directive is enabled for this mode (see main.nf)
+
     // patchsize parameter value from parameter string extraction pattern
     def patchsize_pattern = /patchsize, (\d+)/
 
@@ -70,14 +70,6 @@ workflow MultiImageLBPTSV {
         .map { imgg, binmaskk, lbp_params_strr ->
         tuple(imgg, binmaskk, get_param_value_from_param_str(lbp_params_strr, patchsize_pattern)) }
         .set { downscale_me_with_mask }
-    
-    // downscale_mask(downscale_me_with_mask)
-
-    // downscale_mask.out
-    //     .merge(convert_me_to_binmask.lbp_params_ch)
-    //     .set { feed_me_into_lbp }
-
-    // fastlbp(feed_me_into_lbp)
 
     // ---------------------------- //
     // process images without masks //
@@ -86,8 +78,6 @@ workflow MultiImageLBPTSV {
         .map { image, lbp_params_str ->
         tuple(image, [], [], lbp_params_str) }
         .set { feed_me_into_lbp_no_mask }
-
-    // fastlbp(feed_me_into_lbp_no_mask)
 
     // ---------------------------------- //
     // process images using Otsu's method //
@@ -107,12 +97,6 @@ workflow MultiImageLBPTSV {
         .map { imgg, binmaskk, lbp_params_strr ->
         tuple(imgg, binmaskk, get_param_value_from_param_str(lbp_params_strr, patchsize_pattern)) }
         .set { downscale_me_otsu }
-    
-    // downscale_mask(downscale_me_otsu)
-
-    // downscale_mask.out
-    //     .merge(img_to_get_masks.lbp_params_otsu_ch)
-    //     .set { feed_me_into_lbp_otsu }
 
 
     // downscale provided masks and otsu masks and create a combined channel with fastlbp inputs

@@ -1,4 +1,4 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 
 // fair execution is needed for the LBP-only mode
@@ -42,8 +42,9 @@ lbp_params = params.args.lbp.collect { k, v -> [k, v] }
 umap_params = params.args.dimred.collect { k, v -> [k, v] }
 hdbscan_params = params.args.clustering.collect { k, v -> [k, v] }
 
-include { infoLog; 
-          checkNextflowVersion; 
+include { infoLog;
+          checkNextflowVersion;
+          getFileBaseName;
           getValueFromParamList } from '../../lib/nf/utils'
 
 nextflow.enable.dsl = 2
@@ -232,494 +233,153 @@ process labels_to_patch_img {
     """
 }
 
-// TODO: refactor redundant code
-workflow SingleImage {
+// ------------------------------------------------------------------ //
+// Preprocessing: build fastLBP inputs for every supported masking mode //
+// ------------------------------------------------------------------ //
 
-    if ( !params.mask ) {
-
-        infoLog("No mask mode")
-
-        lbp_input_ch = Channel.of([params.img_path, [], [], lbp_params])
-
-        fastlbp(lbp_input_ch)
-
-        if ( params.mode != 'lbp_only' ) {
-            fastlbp.out.lbp_result_file_flattened
-                .combine([[umap_params]])
-                .set { feed_me_into_umap }
-
-            fastlbp.out.lbp_result_file_img
-                .set { lbp_runs }
-            
-            dimred(feed_me_into_umap)
-
-            dimred.out
-                .combine([[hdbscan_params]])
-                .set { feed_me_into_hdbscan }
-            
-            clustering(feed_me_into_hdbscan)
-
-            clustering.out
-                .join(lbp_runs)
-                .map { img_id, clust_labels, lbp_result ->
-                tuple(img_id, clust_labels, [], lbp_result) }
-                .set { convert_my_labels_to_img }
-
-            labels_to_patch_img(convert_my_labels_to_img)
-        }
-
-    } else if ( params.mask == "auto" ) {
-        
-        infoLog("Otsu mask mode")
-
-        get_tissue_mask(tuple(params.img_path, params.background_color))
-
-        get_tissue_mask.out
-            .combine([[lbp_params]])
-            .map { img, pixelmask, lbp_params_list_cur ->
-            tuple(img, pixelmask, getValueFromParamList(lbp_params_list_cur, "patchsize"))}
-            .set { downscale_me }
-        
-        downscale_mask(downscale_me)
-
-        downscale_mask.out
-            .combine([[lbp_params]])
-            .set { feed_me_into_lbp }
-
-        feed_me_into_lbp
-            .map { img, pixelmask, patchmask, lbp_params_list_cur ->
-            tuple(img.getBaseName(), patchmask) }
-            .set { image_and_patchmask_ch }
-
-        fastlbp(feed_me_into_lbp)
-
-        if ( params.mode != 'lbp_only' ) {
-            fastlbp.out.lbp_result_file_flattened
-                .combine([[umap_params]])
-                .set { feed_me_into_umap }
-
-            fastlbp.out.lbp_result_file_img
-                .set { lbp_runs }
-            
-            dimred(feed_me_into_umap)
-
-            dimred.out
-                .combine([[hdbscan_params]])
-                .set { feed_me_into_hdbscan }
-            
-            clustering(feed_me_into_hdbscan)
-
-            clustering.out
-                .join(image_and_patchmask_ch)
-                .join(lbp_runs)
-                .set { convert_my_labels_to_img }
-
-            labels_to_patch_img(convert_my_labels_to_img)
-        }
-    } else {
-
-        // Mask mode
-        
-        infoLog("Provided mask mode")
-
-        annot_to_convert = Channel.of([params.img_path, file(params.mask), 
-        params.background_color])
-
-        convert_annotations_to_binmask(annot_to_convert)
-
-        convert_annotations_to_binmask.out
-            .set { img_and_mask }
-        
-        img_and_mask
-            .combine([[lbp_params]])
-            .map { img, annot, lbp_params_list_cur ->
-            tuple(img, annot, getValueFromParamList(lbp_params_list_cur, "patchsize")) }
-            .set { downscale_me }
-
-        downscale_mask(downscale_me)
-
-        downscale_mask.out
-            .combine([[lbp_params]])
-            .set { feed_me_into_lbp }
-
-        feed_me_into_lbp
-            .map { img, pixelmask, patchmask, lbp_params_list_cur ->
-            tuple(img.getBaseName(), patchmask) }
-            .set { image_and_patchmask_ch }
-
-        fastlbp(feed_me_into_lbp)
-
-        if ( params.mode != 'lbp_only' ) {
-            fastlbp.out.lbp_result_file_flattened
-                .combine([[umap_params]])
-                .set { feed_me_into_umap }
-
-            fastlbp.out.lbp_result_file_img
-                .set { lbp_runs }
-            
-            dimred(feed_me_into_umap)
-
-            dimred.out
-                .combine([[hdbscan_params]])
-                .set { feed_me_into_hdbscan }
-            
-            clustering(feed_me_into_hdbscan)
-
-            clustering.out
-                .join(image_and_patchmask_ch)
-                .join(lbp_runs)
-                .set { convert_my_labels_to_img }
-
-            labels_to_patch_img(convert_my_labels_to_img)
-        }
-    }
-}
-
-workflow OtsuWorkflow {
+// Combine images processed with different masking modes into a single channel of
+// fastLBP inputs: tuple(img, pixel_mask | [], patch_mask | [], lbp_params)
+workflow PrepareLBPInputs {
     take:
-    imgs_ch
+    no_mask_imgs    // channel: img
+    otsu_imgs       // channel: tuple(img, background_type)
+    annotated_imgs  // channel: tuple(img, annotations, background_val_str)
 
     main:
-    get_tissue_mask(imgs_ch)
+    def patchsize = getValueFromParamList(lbp_params, 'patchsize')
+
+    get_tissue_mask(otsu_imgs)
+    convert_annotations_to_binmask(annotated_imgs)
 
     get_tissue_mask.out
-        .combine([[lbp_params]])
-        .map { img, pixelmask, lbp_params_list_cur ->
-        tuple(img, pixelmask, getValueFromParamList(lbp_params_list_cur, "patchsize"))}
+        .mix(convert_annotations_to_binmask.out)
+        .map { img, pixelmask -> tuple(img, pixelmask, patchsize) }
         .set { downscale_me }
-    
+
     downscale_mask(downscale_me)
 
-    downscale_mask.out
-        .combine([[lbp_params]])
+    no_mask_imgs
+        .map { img -> tuple(img, [], [], lbp_params) }
+        .mix(downscale_mask.out.map { img, pixelmask, patchmask -> tuple(img, pixelmask, patchmask, lbp_params) })
         .set { feed_me_into_lbp }
 
+    emit:
     feed_me_into_lbp
-        .map { img, pixelmask, patchmask, lbp_params_list_cur ->
-        tuple(img.getBaseName(), patchmask) }
-        .set { image_and_patchmask_ch }
+}
 
+// ---------------------------------------------------------------------- //
+// fastLBP followed (unless in `lbp_only` mode) by dimensionality reduction, //
+// clustering and conversion of the cluster labels back to a patch image   //
+// ---------------------------------------------------------------------- //
+workflow LBPAndDownstream {
+    take:
+    feed_me_into_lbp // channel: tuple(img, pixel_mask | [], patch_mask | [], lbp_params)
+
+    main:
     fastlbp(feed_me_into_lbp)
 
-    // TODO: improve control flow design
     if ( params.mode != 'lbp_only' ) {
         fastlbp.out.lbp_result_file_flattened
-            .combine([[umap_params]])
+            .map { img_id, lbp_result_flattened -> tuple(img_id, lbp_result_flattened, umap_params) }
             .set { feed_me_into_umap }
 
-        fastlbp.out.lbp_result_file_img
-            .set { lbp_runs }
-        
         dimred(feed_me_into_umap)
 
         dimred.out
-            .combine([[hdbscan_params]])
+            .map { img_id, embeddings -> tuple(img_id, embeddings, hdbscan_params) }
             .set { feed_me_into_hdbscan }
-        
+
         clustering(feed_me_into_hdbscan)
+
+        // patch mask (or [] when no mask is used) for each image, keyed by the image id
+        feed_me_into_lbp
+            .map { img, pixelmask, patchmask, lbp_params_cur -> tuple(getFileBaseName(img), patchmask) }
+            .set { image_and_patchmask_ch }
 
         clustering.out
             .join(image_and_patchmask_ch)
-            .join(lbp_runs)
+            .join(fastlbp.out.lbp_result_file_img)
             .set { convert_my_labels_to_img }
 
         labels_to_patch_img(convert_my_labels_to_img)
     }
 }
 
-workflow NoMaskWorkFlow {
-    take:
-    imgs_and_lbp_params
+workflow SingleImage {
+    def no_mask_imgs = Channel.empty()
+    def otsu_imgs = Channel.empty()
+    def annotated_imgs = Channel.empty()
 
-    main:
-
-    fastlbp(imgs_and_lbp_params)
-
-    if ( params.mode != 'lbp_only' ) {
-        fastlbp.out.lbp_result_file_flattened
-            .combine([[umap_params]])
-            .set { feed_me_into_umap }
-
-        fastlbp.out.lbp_result_file_img
-            .set { lbp_runs }
-
-        dimred(feed_me_into_umap)
-
-        dimred.out
-            .combine([[hdbscan_params]])
-            .set { feed_me_into_hdbscan }
-
-        clustering(feed_me_into_hdbscan)
-
-        clustering.out
-            .join(lbp_runs)
-            .map { img_id, clust_labels, lbp_result ->
-            tuple(img_id, clust_labels, [], lbp_result) }
-            .set { convert_my_labels_to_img }
-
-        labels_to_patch_img(convert_my_labels_to_img)
+    if ( !params.mask ) {
+        infoLog("No mask mode")
+        no_mask_imgs = Channel.of(params.img_path)
+    } else if ( params.mask == "auto" ) {
+        infoLog("Otsu mask mode")
+        otsu_imgs = Channel.of(tuple(params.img_path, params.background_color))
+    } else {
+        infoLog("Provided mask mode")
+        annotated_imgs = Channel.of(tuple(params.img_path, file(params.mask), params.background_color))
     }
 
+    PrepareLBPInputs(no_mask_imgs, otsu_imgs, annotated_imgs)
+    LBPAndDownstream(PrepareLBPInputs.out.feed_me_into_lbp)
 }
 
-workflow ProvidedMaskWorkflow {
-    take:
-    imgs_and_masks
-
-    main:
-
-    downscale_mask(imgs_and_masks)
-
-    downscale_mask.out
-        .combine([[lbp_params]])
-        .set { feed_me_into_lbp }
-
-    feed_me_into_lbp
-        .map { img, pixelmask, patchmask, lbp_params_list_cur ->
-        tuple(img.getBaseName(), patchmask) }
-        .set { image_and_patchmask_ch }
-
-    fastlbp(feed_me_into_lbp)
-
-    // TODO: improve control flow design
-    if ( params.mode != 'lbp_only' ) {
-        fastlbp.out.lbp_result_file_flattened
-            .combine([[umap_params]])
-            .set { feed_me_into_umap }
-
-        fastlbp.out.lbp_result_file_img
-            .set { lbp_runs }
-
-        dimred(feed_me_into_umap)
-
-        dimred.out
-            .combine([[hdbscan_params]])
-            .set { feed_me_into_hdbscan }
-
-        clustering(feed_me_into_hdbscan)
-
-        clustering.out
-            .join(image_and_patchmask_ch)
-            .join(lbp_runs)
-            .set { convert_my_labels_to_img }
-
-        labels_to_patch_img(convert_my_labels_to_img)
-    }
-
-}
-
-// TODO: organize repetitive code into workflows
 workflow MultiImage {
+    def no_mask_imgs = Channel.empty()
+    def otsu_imgs = Channel.empty()
+    def annotated_imgs = Channel.empty()
 
     if ( params.imgs_and_masks_tsv ) {
-        def imgs_and_masks = Channel.fromPath(params.imgs_and_masks_tsv)
-        // tsv structure: img_path - mask_path
-        imgs_and_masks
+        // tsv structure: image - mask (path | auto | no | empty) - background_color
+        Channel.fromPath(params.imgs_and_masks_tsv)
             .splitCsv(header:true, sep:'\t')
-            .map { row -> 
-            tuple(row.image, row.mask, row.background_color ? row.background_color : "" ) }
-            .set { imgs_and_masks_ch }
-
-
-        imgs_and_masks_ch
-            .branch { 
-                without_mask: (it[1] == "" || it[1] == "no")
-                    return it[0]
-                otsu_mask: it[1] == "auto"
-                    return it
-                with_mask: (it[1] != "" && it[1] != "no") // TODO: not sure how branching conditions work
-                    return it
-             }
-             .set { imgs_and_masks_ch_split }
-
-        // ------------------------- //
-        // process images with masks //
-        // ------------------------- //
-        imgs_and_masks_ch_split.with_mask
-            .set { convert_me_to_binmask }
-
-        convert_annotations_to_binmask(convert_me_to_binmask)
-        
-        convert_annotations_to_binmask.out
-            .map { imgg, binmaskk ->
-            tuple(imgg, binmaskk,  getValueFromParamList(lbp_params)) }
-            .set { downscale_me_with_mask }
-        
-        ProvidedMaskWorkflow(downscale_me_with_mask)
-
-        // ---------------------------- //
-        // process images without masks //
-        // ---------------------------- //
-        imgs_and_masks_ch_split.without_mask
-            .map { imgg -> 
-            tuple(imgg, [], [], lbp_params) }
-            .set { imgs_to_feed_into_lbp }
-        NoMaskWorkFlow(imgs_to_feed_into_lbp)
-
-        // ---------------------------------- //
-        // process images using Otsu's method //
-        // ---------------------------------- //
-        imgs_and_masks_ch_split.otsu_mask
-            .map { imgg, mask_mode_auto, bg_shade ->
-            tuple(imgg, bg_shade) }
-            .set { imgs_to_get_masks }
-        OtsuWorkflow(imgs_to_get_masks)
-           
-    } else {
-        
-        if ( params.img_extensions ) {
-            if ( params.img_extensions.size() > 1 ) {
-                imgs = files("${params.imgs_dir}/*.{${params.img_extensions.join(',')}}")
-            } else {
-                imgs = files("${params.imgs_dir}/*.${params.img_extensions[0]}")
+            .map { row ->
+            tuple(row.image, row.mask, row.background_color ? row.background_color : "") }
+            .branch { img, mask, background_color ->
+                without_mask: (mask == "" || mask == null || mask == "no")
+                    return img
+                otsu_mask: mask == "auto"
+                    return tuple(img, background_color)
+                with_mask: true
+                    return tuple(img, mask, background_color)
             }
+            .set { imgs_and_masks_ch_split }
+
+        no_mask_imgs = imgs_and_masks_ch_split.without_mask
+        otsu_imgs = imgs_and_masks_ch_split.otsu_mask
+        annotated_imgs = imgs_and_masks_ch_split.with_mask
+
+    } else {
+        def imgs_pattern
+        if ( !params.img_extensions ) {
+            imgs_pattern = "${params.imgs_dir}/*"
+        } else if ( params.img_extensions.size() > 1 ) {
+            imgs_pattern = "${params.imgs_dir}/*.{${params.img_extensions.join(',')}}"
         } else {
-            imgs = files("${params.imgs_dir}/*")
+            imgs_pattern = "${params.imgs_dir}/*.${params.img_extensions[0]}"
         }
+        def imgs_ch = Channel.fromList(files(imgs_pattern))
 
         if ( !params.masks ) {
             infoLog("No mask mode")
-
-            imgs_and_masks = Channel.fromList(imgs)
-                .map { it -> 
-                [it, [], [], lbp_params] }
-                .set { lbp_input_ch }
-            
-            fastlbp(lbp_input_ch)
-
-            if ( params.mode != 'lbp_only' ) {
-
-                fastlbp.out.lbp_result_file_flattened
-                    .combine([[umap_params]])
-                    .set { feed_me_into_umap }
-
-                fastlbp.out.lbp_result_file_img
-                    .set { lbp_runs }
-                
-                dimred(feed_me_into_umap)
-
-                dimred.out
-                    .combine([[hdbscan_params]])
-                    .set { feed_me_into_hdbscan }
-                
-                clustering(feed_me_into_hdbscan)
-
-                clustering.out
-                    .join(lbp_runs)
-                    .map { img_id, clust_labels, lbp_result ->
-                    tuple(img_id, clust_labels, [], lbp_result) }
-                    .set { convert_my_labels_to_img }
-
-                labels_to_patch_img(convert_my_labels_to_img)
-            }
+            no_mask_imgs = imgs_ch
         } else if ( params.masks == "auto" ) {
             infoLog("Otsu mask mode")
-            
-            imgs_ch = Channel.fromList(imgs)
-            imgs_ch
-                .map { tuple(it, params.background_color) }
-                .set {input_ch_ch}
-
-            get_tissue_mask(input_ch_ch)
-
-            get_tissue_mask.out
-                .combine([[lbp_params]])
-                .map { img, pixelmask, lbp_params_list_cur ->
-                tuple(img, pixelmask, getValueFromParamList(lbp_params_list_cur, "patchsize"))}
-                .set { downscale_me }
-
-            downscale_mask(downscale_me)
-
-            downscale_mask.out
-                .combine([[lbp_params]])
-                .set { feed_me_into_lbp }
-
-            feed_me_into_lbp
-                .map { img, pixelmask, patchmask, lbp_params_list_cur ->
-                tuple(img.getBaseName(), patchmask) }
-                .set { image_and_patchmask_ch }
-
-            fastlbp(feed_me_into_lbp)
-
-            if ( params.mode != 'lbp_only' ) {
-
-                fastlbp.out.lbp_result_file_flattened
-                    .combine([[umap_params]])
-                    .set { feed_me_into_umap }
-
-                fastlbp.out.lbp_result_file_img
-                    .set { lbp_runs }
-                
-                dimred(feed_me_into_umap)
-
-                dimred.out
-                    .combine([[hdbscan_params]])
-                    .set { feed_me_into_hdbscan }
-                
-                clustering(feed_me_into_hdbscan)
-
-                clustering.out
-                    .join(image_and_patchmask_ch)
-                    .join(lbp_runs)
-                    .set { convert_my_labels_to_img }
-
-                labels_to_patch_img(convert_my_labels_to_img)
-            }
+            otsu_imgs = imgs_ch.map { img -> tuple(img, params.background_color) }
         } else {
             infoLog("Masks directory mode")
-
-            imgs_and_masks = Channel.fromList(imgs)
-                .map {it -> 
-                    // use image extension if not provided
-                    def maskExt = params.annot_extension ? params.annot_extension : it.extension
-                    def maskFile = file(params.masks) / it.getBaseName() + "${params.annot_suffix}." + maskExt
-
-                    tuple(it, maskFile)
-                }
-                .combine([[lbp_params]])
-                .map { img, pixelmask, lbp_params_list_cur ->
-                tuple(img, pixelmask, getValueFromParamList(lbp_params_list_cur, "patchsize"))}
-                .set { downscale_me }
-
-            downscale_mask(downscale_me)
-
-            downscale_mask.out
-                .combine([[lbp_params]])
-                .set { feed_me_into_lbp }
-
-            feed_me_into_lbp
-                .map { img, pixelmask, patchmask, lbp_params_list_cur ->
-                tuple(img.getBaseName(), patchmask) }
-                .set { image_and_patchmask_ch }
-
-            fastlbp(feed_me_into_lbp)
-
-            if ( params.mode != 'lbp_only' ) {
-
-                fastlbp.out.lbp_result_file_flattened
-                    .combine([[umap_params]])
-                    .set { feed_me_into_umap }
-
-                fastlbp.out.lbp_result_file_img
-                    .set { lbp_runs }
-                
-                dimred(feed_me_into_umap)
-
-                dimred.out
-                    .combine([[hdbscan_params]])
-                    .set { feed_me_into_hdbscan }
-                
-                clustering(feed_me_into_hdbscan)
-
-                clustering.out
-                    .join(image_and_patchmask_ch)
-                    .join(lbp_runs)
-                    .set { convert_my_labels_to_img }
-
-                labels_to_patch_img(convert_my_labels_to_img)
+            annotated_imgs = imgs_ch.map { img ->
+                // use image extension if not provided
+                def maskExt = params.annot_extension ? params.annot_extension : img.extension
+                def maskFile = file(params.masks) / img.getBaseName() + "${params.annot_suffix}." + maskExt
+                tuple(img, maskFile, params.background_color)
             }
         }
-    }    
+    }
+
+    PrepareLBPInputs(no_mask_imgs, otsu_imgs, annotated_imgs)
+    LBPAndDownstream(PrepareLBPInputs.out.feed_me_into_lbp)
 }
 
 workflow Pipeline {

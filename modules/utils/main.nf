@@ -1,8 +1,9 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 
-include { createCombinations; 
-          checkNestedParameterCombinations; 
+include { createCombinations;
+          checkNestedParameterCombinations;
+          isNestedInPreviousStep;
           getFinalOutdirFromParamsCombinations; 
           getAllOutputFilesFromParamsCombinations } from '../../lib/nf/utils'
 
@@ -162,21 +163,23 @@ workflow AllCombinationsToHashes {
 
     main:
 
-    // combine all channels to get all possible parameter combinations used in different steps
+    // combine all channels to get all possible parameter combinations used in different steps,
+    // keeping only nested combinations, i.e. the entries describing the full pipeline (lbp+umap+hdbscan),
+    // not e.g. lbp results combined with umap results of a different lbp run.
+    // Filtering after every `combine` keeps the intermediate channel size linear in the number
+    // of runs instead of the size of the full cartesian product of all steps.
     def first_channel = all_input_channels[0]
     def residual_channels = all_input_channels[1..-1]
 
     def combined_channel = residual_channels
                                 .inject(first_channel, { accumulated_channels, curr_channel ->
-                                accumulated_channels.combine(curr_channel) 
+                                accumulated_channels
+                                    .combine(curr_channel)
+                                    .filter { outputs -> isNestedInPreviousStep(outputs) }
                                 }
                             )
 
-    // filter the resulting combinations to retain the final parameter combination strings
-    // i.e. the channel currently contains combinations for lbp, for lbp+umap, for lbp+umap+hdbscan
-    // we want to leave only the entries describing the full pipeline, that is only lbp+umap+hdbscan
     combined_channel
-        .filter { outputs -> checkNestedParameterCombinations(outputs) }
         .map { outputs -> 
         tuple(getFinalOutdirFromParamsCombinations(outputs).replaceAll(',', ';'), 
         getAllOutputFilesFromParamsCombinations(outputs), 

@@ -1,4 +1,4 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 process calculate_unsupervised_clustering_score {
     debug params.debug_flag

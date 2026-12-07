@@ -1,4 +1,4 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 include { getValueFromParamList } from '../../lib/nf/utils'
 

@@ -31,20 +31,15 @@ def shrink_discrete_img_to_uniform_range(img_arr: np.array) -> np.array:
     `n` is the total number of unique values.
     """
 
-    all_values = np.unique(img_arr)
-
-    img_arr_uniform = np.empty(shape=(img_arr.shape[0], img_arr.shape[1]), dtype=np.uint16)
-    for idx, val in enumerate(all_values):
-        val_mask = img_arr == val
-        img_arr_uniform[val_mask] = idx
-
+    all_values, inverse = np.unique(img_arr, return_inverse=True)
+    img_arr_uniform = inverse.reshape(img_arr.shape[:2]).astype(np.uint16)
     return img_arr_uniform, all_values
 
 # TODO: improve function naming
 def plot_img_discrete_uniform_and_create_colorbar_axis(img_arr: np.array, ax: mpl.axes.Axes, cmap: mpl.colors.Colormap = 'viridis'):
     img_arr_uniform, all_values = shrink_discrete_img_to_uniform_range(img_arr)
     total_values_num = len(all_values)
-    cmap = plt.get_cmap('viridis', total_values_num) # cmap restricted to the total number of clusters
+    cmap = plt.get_cmap(cmap, total_values_num) # cmap restricted to the total number of clusters
 
     # set limits 0.5 outside the true range
     img = ax.imshow(img_arr_uniform, cmap=cmap, vmin=-.5, vmax=total_values_num - .5)
@@ -72,28 +67,11 @@ def plot_img_discrete(img_arr: np.array, figsize: tuple=(8, 8)):
     fig : matplotlib.figure.Figure
         Figure with the displayed image.
     """
-    # get discrete colormap
-    img_arr = img_arr.copy().astype('int') # TODO: don't copy
-    all_values = np.unique(img_arr)
-    total_clust_num = len(all_values)
-    cmap = plt.get_cmap('viridis', total_clust_num) # cmap restricted to the total number of clusters
     fig, ax = plt.subplots(figsize=figsize)
-
-    # FIXME: remap cluster values to a uniform range to simplify visualization and not 
-    # implement a custom colormap normalization method
-    # TODO: implement a custom colormap normalization method
-    # TODO: use `shrink_discrete_img_to_uniform_range()` function
-    img_arr_uniform = np.empty(shape=(img_arr.shape[0], img_arr.shape[1]), dtype=np.uint16)
-    for idx, val in enumerate(all_values):
-        val_mask = img_arr == val
-        img_arr_uniform[val_mask] = idx        
-
-    # set limits 0.5 outside the true range
-    img = ax.imshow(img_arr_uniform, cmap=cmap, vmin=-.5, vmax=total_clust_num - .5)
+    img, cax, all_values = plot_img_discrete_uniform_and_create_colorbar_axis(np.asarray(img_arr).astype('int'), ax)
+    total_clust_num = len(all_values)
 
     # tell the colorbar to tick at integers
-    divider = make_axes_locatable(ax)
-    cax = divider.append_axes('right', size='5%', pad=0.05)
     cbar = fig.colorbar(img, cax=cax, ticks=np.arange(total_clust_num),
                     orientation='vertical', pad=.1, fraction=0.05)
 
@@ -126,7 +104,7 @@ def dimred_2D_html_matplotlib(dimred_path: str, labels_path: str, component_1: i
     data = dimred_and_labels_to_dataframe(dimred, labels, component_1, component_2)
     fig = plot_dimred_2D_labelled_matplotlib(data)
 
-    return mpl_figure_to_html(fig)
+    return mpl_figure_to_html(fig, close=True)
 
 def dimred_2D_html_plotly(dimred_path: str, labels_path: str, component_1: int=0, component_2: int=1,
                    include_plotlyjs: str | bool = 'cdn') -> str:
@@ -158,12 +136,7 @@ def img_html(img_path: str, backend: str = 'plotly', *args, **kwargs) -> str:
 def img_html_matplotlib(img_path: str) -> str:
     img = ut.read_img(img_path)
     fig = plot_img_discrete(img) # TODO: adjust function and use in other places too
-
-    fig_html = mpl_figure_to_html(fig)
-
-    plt.close(fig)
-
-    return fig_html
+    return mpl_figure_to_html(fig, close=True)
 
 def img_html_plotly(img_path: str, include_plotlyjs: str | bool = 'cdn') -> str:
     img = ut.read_img(img_path)
@@ -193,23 +166,20 @@ def img_downscaled_html_plotly(img_path: str, size=(400, 400), include_plotlyjs:
 
 def img_downscaled_html_matplotlib(img_path: str, size=(400, 400)) -> str:
     img = ut.read_img(img_path)
-    img_downscaled = downscale_image(img)
+    img_downscaled = downscale_image(img, size)
     fig, ax = plt.subplots()
     ax.imshow(img_downscaled)
-    return mpl_figure_to_html(fig)
+    return mpl_figure_to_html(fig, close=True)
 
 
 # TODO: move to workflow utils?
 def dimred_and_labels_to_dataframe(dimred_embeddings: np.array, labels: np.array, component_1: int=0, component_2: int=1):
-    comp_1 = dimred_embeddings[:, component_1]
-    comp_2 = dimred_embeddings[:, component_2]
-    
-    dat = np.array([comp_1, comp_2, labels])
-    dat = dat.T
-
     # TODO: refactor hardcoded names
-    dat = pd.DataFrame(dat, columns = ["component_1", "component_2", "label"])
-    return dat
+    return pd.DataFrame({
+        "component_1": dimred_embeddings[:, component_1],
+        "component_2": dimred_embeddings[:, component_2],
+        "label": np.asarray(labels),
+    })
 
 # TODO: probably don't need this one in reports
 def plot_dimred_2D(dimred_embeddings: np.array, component_1: int=0, component_2: int=1):
@@ -246,7 +216,7 @@ def downscale_image(img_arr: np.array, size: tuple=(400, 400)) -> np.array:
 
 # TODO: downscale without PIL
 def plot_img_downscaled(img_arr: np.array, size=(400, 400)):
-    img_downscaled = downscale_image(img_arr)
+    img_downscaled = downscale_image(img_arr, size)
     fig = px.imshow(img_downscaled)
     return fig
 
@@ -318,6 +288,7 @@ def get_preconstructed_cmap(id: str = 'viridis') -> mpl.colors.Colormap:
                    'darkgreen', 'black', 
                    'dimgray'] + colors_to_repeat
             return LinearSegmentedColormap.from_list('ben_colorblind_large_cmap', out)
+        raise ValueError(f'Unknown colormap "{id}".')
 
 
 def read_annotation_legend(annotation_legend_csv: str, class_value_column: str="id", 
@@ -387,18 +358,16 @@ def plot_jaccard_grid(img_path: str, annot_path: str, clustering_imgs: List[str]
     
     # fig, axs = plt.subplots(nrows=num_runs, ncols=4, figsize=(fig_width, fig_width * PRETTY_HEIGHT_TO_WIDTH_RATIO)) # img, annot, clustering result, individual classes when their amount is fixed
     fig = plt.figure(figsize=(fig_width, fig_width * PRETTY_HEIGHT_TO_WIDTH_RATIO), constrained_layout=True)
-    subfigs = fig.subfigures(nrows=num_runs, ncols=1, hspace=.11)
+    # squeeze=False so that a single run still yields an iterable of subfigures
+    subfigs = fig.subfigures(nrows=num_runs, ncols=1, hspace=.11, squeeze=False).ravel()
     
     annot_values = np.unique(annot.ravel())
     num_annot_values = len(annot_values)
     annot_min = np.min(annot_values)
     annot_max = np.max(annot_values)
 
-    if isinstance(cmap, str):
-        cmap_by_key = get_preconstructed_cmap(cmap)
-        cmap_annot = cmap_by_key.resampled(annot_max - annot_min + 1)
-    elif isinstance(cmap, mpl.colors.Colormap):
-        cmap_annot = cmap.resampled(annot_max - annot_min + 1)
+    base_cmap = get_preconstructed_cmap(cmap) if isinstance(cmap, str) else cmap
+    cmap_annot = base_cmap.resampled(int(annot_max) - int(annot_min) + 1)
     
     # TODO: make modular and flexible
 
@@ -445,7 +414,7 @@ def plot_jaccard_grid(img_path: str, annot_path: str, clustering_imgs: List[str]
         annot_colors = [ax1.cmap(ax1.norm(annot_value)) for annot_value in annot_values]
         if annot_legend_dict:
             # TODO: add dict key type check or choose a dtype to cast to in read_annotation_legend()
-            patches = [mpatches.Patch(color=annot_colors[i], label=f'{annot_values[i]} - {annot_legend_dict[annot_values[i]]}') for i in range(len(annot_values))]
+            patches = [mpatches.Patch(color=annot_colors[i], label=f'{annot_values[i]} - {annot_legend_dict.get(annot_values[i], "unknown")}') for i in range(len(annot_values))]
         else:
             patches = [mpatches.Patch(color=annot_colors[i], label=f'Class {annot_values[i]}') for i in range(len(annot_values))]
 
@@ -455,12 +424,7 @@ def plot_jaccard_grid(img_path: str, annot_path: str, clustering_imgs: List[str]
         clustering_result_max = np.max(clustering_result_unique)
         clustering_result_min = np.min(clustering_result_unique)
         
-        if isinstance(cmap, str):
-            # cmap_clustering = plt.get_cmap(cmap, clustering_result_max - clustering_result_min + 1)
-            cmap_by_key = get_preconstructed_cmap(cmap)
-            cmap_clustering = cmap_by_key.resampled(clustering_result_max - clustering_result_min + 1)
-        elif isinstance(cmap, mpl.colors.Colormap):
-            cmap_clustering = cmap.resampled(clustering_result_max - clustering_result_min + 1)
+        cmap_clustering = base_cmap.resampled(int(clustering_result_max) - int(clustering_result_min) + 1)
 
         ax2 = axs_row[2].imshow(clustering_result_img, cmap=cmap_annot, vmin=annot_min - 0.5, 
                                 vmax=annot_max + 0.5)
@@ -492,18 +456,19 @@ def plot_jaccard_grid(img_path: str, annot_path: str, clustering_imgs: List[str]
 
     return fig
 
-def mpl_figure_to_base64(fig: mpl.figure.Figure) -> bytes:
+def mpl_figure_to_base64(fig: mpl.figure.Figure, close: bool = False) -> str:
     tmpfile = BytesIO()
     fig.savefig(tmpfile, format='png')
-    encoded = base64.b64encode(tmpfile.getvalue()).decode('utf-8')
-    return encoded
+    if close:
+        plt.close(fig)
+    return base64.b64encode(tmpfile.getvalue()).decode('utf-8')
 
 def base64img_to_html(encoded_img: bytes) -> str:
     # TODO: remove responsiveness
     return f'<img src=\'data:image/png;base64,{encoded_img}\' class=\"img-fluid\" alt=\"Centered Image\" style=\"max-width: 100%; height: auto;\">'
 
-def mpl_figure_to_html(fig: mpl.figure.Figure) -> str:
-    return base64img_to_html(mpl_figure_to_base64(fig))
+def mpl_figure_to_html(fig: mpl.figure.Figure, close: bool = False) -> str:
+    return base64img_to_html(mpl_figure_to_base64(fig, close=close))
 
 def main():
     pass

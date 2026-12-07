@@ -116,7 +116,7 @@ def render_template(img_path: str, runs_info: pd.DataFrame,
                                             run_hashes, annot_legend_dict, 
                                             class_mapping_csv=class_mapping_csv,
                                             cmap=plots_mpl_cmap)
-        jaccard_grid_html = pt.mpl_figure_to_html(jaccard_grid)
+        jaccard_grid_html = pt.mpl_figure_to_html(jaccard_grid, close=True)
 
     html_out = template.render(img=img, annot=annot, 
                                jaccard_grid=jaccard_grid_html, runs_info_list=clustering_info_list)
