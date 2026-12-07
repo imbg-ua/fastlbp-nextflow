@@ -1,0 +1,33 @@
+# Settings mirroring the fastLBP paper analyses on GBMSpace (paper_2026 in fastLBP-sandbox):
+# CLR-transformed LBP (radii 1..5, one spot patch) -> Ridge per gene, GroupKFold(5) by slide,
+# one model per tumour; kurtosis-filtered HVGs; LBP pseudotime with cell-state confounders and
+# GO prerank GSEA; ORA + REVIGO on trajectory genes.
+mode: spatial
+samplesheet: gbmspace_samplesheet.csv     # group = tumour id
+outdir: results_gbmspace
+ncpus: 16
+spatial:
+  extractor: {name: fastlbp, radii: default}
+  patchsize: spot
+  tasks: [supervised, interpretation, pseudotime]
+  transform: clr
+  targets:
+    - {name: hvg_kurtosis, type: hvg, strategy: per_group, n_candidates: 100, n_top_genes: 50,
+       kurtosis_filter: lowest, min_spots_frac: 0.1}
+    - {name: niches, type: obs, regex: "^(Tumour core|Normal -|Vasculature)"}
+    - {name: ivy_gap, type: classification, min_fraction: 0.5,
+       argmax_of: {columns: [Cellular tumor, Hyperplastic blood vessels, Infiltrating tumor (grey matter),
+                             Leading edge (grey matter), Microvascular proliferation]}}
+  models: [{name: ridge, alpha: 1.0, scale: false}]
+  scope: [per_group, pooled]
+  min_samples: 5
+  cv_group: sample
+  cv_folds: 5
+  pseudotime:
+    root: auto                 # the published run used first_spot
+    confounders: {regex: "like"}   # malignant cell states
+    gene_sets: GO_Biological_Process_2021
+  enrichment:
+    libraries:
+      - {name: GO_BP_2023, source: GO_Biological_Process_2023, min_size: 10, max_size: 200, revigo: true}
+      - {name: Hallmark, source: MSigDB_Hallmark_2020, padj: 0.01, min_overlap_frac: 0.5}

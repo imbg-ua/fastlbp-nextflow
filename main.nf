@@ -3,7 +3,7 @@
 // TODO: nested arguments are not correctly overriden by the parameters file?
 // params.args.clustering.method = 'k_means' // default clustering method
 params.debug_flag = true
-params.mode = 'normal' // [normal, lbp_only, lbp_tsv, grid]
+params.mode = 'normal' // [normal, lbp_only, lbp_tsv, grid, spatial, spatial_predict]
 params.fair = false
 if ( params.mode == 'lbp_tsv' ) {
     params.fair = true // for lbp_tsv fair directive is needed. TODO: optimise this
@@ -15,6 +15,7 @@ include { checkNextflowVersion } from './lib/nf/utils'
 include { Pipeline as GridPipeline } from './subworkflows/grid_search'
 include { Pipeline as NormalPipeline} from './subworkflows/normal'
 include { MultiImageLBPTSV } from './subworkflows/other'
+include { Spatial; SpatialPredict } from './subworkflows/spatial'
 
 nextflow.enable.dsl = 2
 
@@ -34,7 +35,11 @@ workflow {
         MultiImageLBPTSV()
     } else if ( params.mode == 'normal' || params.mode == 'lbp_only' ) {
         NormalPipeline()
+    } else if ( params.mode == 'spatial' ) {
+        Spatial()
+    } else if ( params.mode == 'spatial_predict' ) {
+        SpatialPredict()
     } else {
-        error "Unknown or unsupported mode: `${params.mode}`. Available execution modes are: lbp_only, lbp_tsv, normal, grid"
+        error "Unknown or unsupported mode: `${params.mode}`. Available execution modes are: lbp_only, lbp_tsv, normal, grid, spatial, spatial_predict"
     }
 }

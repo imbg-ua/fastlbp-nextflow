@@ -1,0 +1,47 @@
+# Spatial transcriptomics: supervised image -> expression models, interpretation and
+# unsupervised morphology pseudotime.   nextflow run main.nf -params-file templates/spatial.yaml -profile mamba
+mode: spatial
+samplesheet: templates/spatial_samplesheet.csv   # columns: see README "Spatial transcriptomics"
+outdir: results_spatial
+ncpus: 8
+
+spatial:
+  tasks: [supervised, interpretation, pseudotime]
+
+  # feature extractor: fastlbp (default) | skimage_lbp | glcm | color_stats | timm | custom | precomputed
+  extractor: {name: fastlbp, radii: default}        # radii: default (1..5) | linear_a1_b5 | power_a1_b1_c2 | [1, 2, 4, 8]
+  # extractor: {name: timm, model: resnet50}         # deep features (-profile mamba,deep)
+  # extractor: {name: precomputed, key: X_uni}       # embeddings already in adata.obsm
+  patchsize: spot          # full-resolution pixels or 'spot' (Visium spot diameter)
+  tissue_filter: auto      # auto (obs in_tissue) | none | in_tissue | otsu | both
+
+  targets:
+    - {name: hvg, type: hvg, n_top_genes: 50, kurtosis_filter: lowest, n_candidates: 100}
+    - {name: panel, type: genes, genes: [GFAP, VIM, MKI67, CD68, PTPRC, OLIG2]}   # or file: panel.txt
+    - {name: cell_states, type: obs, prefix: "q05cell_abundance_w_sf_"}
+    - {name: histology, type: classification, column: annotation}
+  models:
+    - {name: ridge, alpha: 1.0}
+    - {name: hest}            # StandardScaler -> PCA(256) -> Ridge (HEST-1k head)
+    # - {name: ridgecv}
+    # - {name: random_forest, n_estimators: 300}
+  scope: [pooled]             # pooled and/or per_group (one model per samplesheet group, e.g. patient)
+  transform: auto             # auto = hellinger for LBP, none otherwise | clr | per_hist_normalised | log1p
+  cv_group: sample            # sample | group | spatial_blocks
+  cv_folds: 5
+
+  interpretation: {n_targets: 3, n_spots: 4, n_low_spots: 2, top_features: 3, occlusion: auto}
+
+  pseudotime:
+    roles: [train, test]
+    root: auto                # auto | first_spot | max:<obs cols or genes joined by +> | min:<...> | cluster:<id>
+    confounders: ""           # e.g. {prefix: "q05cell_abundance_w_sf_"} (MI permutation test -> PC1 covariate)
+    spatial_weight: 0.3
+    gene_sets: ""             # Enrichr library name (downloaded) or local GMT for prerank GSEA; "" = skip
+    gsea_permutations: 1000
+
+  enrichment:
+    revigo: local             # local (offline) | online (REVIGO web service) | table (revigo_table) | none
+    libraries:
+      - {name: GO_BP, source: GO_Biological_Process_2023, min_size: 10, max_size: 200, padj: 0.05, revigo: true}
+      - {name: Hallmark, source: MSigDB_Hallmark_2020, padj: 0.01, min_overlap_frac: 0.5}
