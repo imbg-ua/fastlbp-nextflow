@@ -12,20 +12,32 @@ def checkNextflowVersion() {
 def getValueFromParamList(params_list, param_name = 'patchsize') {
     // params list of the following structure: [[param_1, value_1], [param_2, value_2], ...]
     def res = params_list.find { it[0] == param_name }
-    res[1]
+    if ( res == null )
+        error "Parameter `${param_name}` is required but was not found in ${params_list}"
+    return res[1]
+}
+
+def getFileBaseName(img) {
+    // works both for Path objects and for plain path strings
+    def img_path = img instanceof java.nio.file.Path ? img : file(img.toString())
+    return img_path.getBaseName()
 }
 
 def checkNestedParameterCombinations(param_combinations_and_outputs) {
-    // Mandatory structure of the input param_combinations_and_outputs: [step1_parameter_combination_hash, step1_output, 
+    // Mandatory structure of the input param_combinations_and_outputs: [step1_parameter_combination_hash, step1_output,
     // step2_parameter_combination_hash, step2_output, ...]
+    // i.e. it[2].contains(it[0]) && it[4].contains(it[2]) && it[6].contains(it[4]) && ...
 
-    for (int i = 0; i < param_combinations_and_outputs.size(); i++)
-        if (i >= 2 && i % 2 == 0 && 
-            !param_combinations_and_outputs[i].contains(param_combinations_and_outputs[i - 2]))
+    for (int i = 2; i < param_combinations_and_outputs.size(); i += 2)
+        if ( !param_combinations_and_outputs[i].toString().contains(param_combinations_and_outputs[i - 2].toString()) )
             return false
     return true
+}
 
-    // it[2].contains(it[0]) && it[4].contains(it[2]) && it[6].contains(it[4])
+def isNestedInPreviousStep(param_combinations_and_outputs) {
+    // checks only the last two steps of [..., step_n-1_outdir, step_n-1_output, step_n_outdir, step_n_output]
+    def n = param_combinations_and_outputs.size()
+    return param_combinations_and_outputs[n - 2].toString().contains(param_combinations_and_outputs[n - 4].toString())
 }
 
 def getFinalOutdirFromParamsCombinations(param_combinations_and_outputs) {
@@ -48,8 +60,10 @@ def getFinalOutdirFromParamsCombinations(param_combinations_and_outputs) {
 }
 
 def getAllOutputFilesFromParamsCombinations(param_combinations_and_outputs) {
-    def even_elements = param_combinations_and_outputs.findAll { param_combinations_and_outputs.indexOf(it) % 2 != 0 }
-    return even_elements as Tuple
+    // outputs are at the odd positions. NOTE: select by position, not by `indexOf()`, as
+    // equal elements (e.g. identical outdirs of the downscale and lbp steps) break `indexOf()`
+    def outputs = (1..<param_combinations_and_outputs.size()).step(2).collect { idx -> param_combinations_and_outputs[idx] }
+    return outputs as Tuple
 }
 
 // TODO: refactor and optimise

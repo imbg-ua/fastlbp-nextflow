@@ -6,6 +6,7 @@ import ast
 
 import fire
 import numpy as np
+import pandas as pd
 import tifffile as tf
 from PIL import Image
 
@@ -14,168 +15,181 @@ Image.MAX_IMAGE_PIXELS = None
 
 PIL_EXTENSIONS = ('.jpeg', '.jpg', '.png')
 TIFFFILE_EXTENSIONS = ('.tif', '.tiff', '.ndpi')
-NUMPY_EXTENSIONS = ('.npy')
+NUMPY_EXTENSIONS = ('.npy',)
+
+# label value reserved for the background (masked out area) in label images
+BACKGROUND_LABEL = 0
 
 # TODO: add zarr support
 
-def read_img(path: str) -> np.array:
+
+def read_img(path: str) -> np.ndarray:
     """
     Generic image reading function.
     """
+    path = str(path)
     path_lower = path.lower()
 
     if path_lower.endswith(PIL_EXTENSIONS):
         return np.asarray(Image.open(path))
 
     if path_lower.endswith(TIFFFILE_EXTENSIONS):
-        return tf.imread(path) # returns numpy array
+        return tf.imread(path)  # returns numpy array
 
     if path_lower.endswith(NUMPY_EXTENSIONS):
         return np.load(path)
 
-    # use PIL as a fallback to read an unknown image format 
+    # use PIL as a fallback to read an unknown image format
     ext = os.path.splitext(path)[1]
     try:
         return np.asarray(Image.open(path))
     except Exception as e:
         raise ValueError(f'Image format {ext} is not supported: {repr(e)}')
 
-def convert_to_proper_type(val: str):
-    try:
-        val = ast.literal_eval(val)
-    except ValueError:
-        pass
-    return val
 
-# TODO: make this better
+def convert_to_proper_type(val: str):
+    """Convert a string to a Python literal if possible, otherwise return it unchanged."""
+    try:
+        return ast.literal_eval(val)
+    except (ValueError, SyntaxError, TypeError):
+        return val
+
+
+# unquoted identifiers (e.g. `k_means`, `diag`, `true`) that must be quoted
+# before the string can be evaluated as a Python literal. Identifiers that are
+# already quoted or are part of a number (e.g. the `E` in `1.0E-5`) are skipped.
+_UNQUOTED_WORD = re.compile(r"(?<![\w'\".-])[A-Za-z_](?:[\w.-]*\w)?(?![\w'\"])")
+# booleans and nulls coming from the YAML/Groovy config (quoted at this point).
+# NOTE: params may arrive already quoted when `fire` pre-parses the CLI argument.
+_QUOTED_LITERAL = re.compile(r"'(true|false|null|None)'", flags=re.IGNORECASE)
+_LITERALS = {'true': 'True', 'false': 'False', 'null': 'None', 'none': 'None'}
+
+
+def _quote_word(match: re.Match) -> str:
+    return f"'{match.group(0)}'"
+
+
+def _literal(match: re.Match) -> str:
+    return _LITERALS[match.group(1).lower()]
+
+
 def parse_params_str(params_str: str) -> dict:
     """
-    Input example: 
-    params_str = [param_1, 10, param_2, 20]
+    Parse a Groovy-style list of `[name, value]` pairs into a dict.
+
+    Input example:
+    params_str = "[[param_1, 10], [method, k_means], [radii, [1, 2]], [flag, true]]"
     """
     params_str = str(params_str)
+    quoted = _UNQUOTED_WORD.sub(_quote_word, params_str)
+    quoted = _QUOTED_LITERAL.sub(_literal, quoted)
 
-    # TODO: this is not versatile, need to cover all possible options for str params
-    words_without_quotes = r"(?<!')\b[a-zA-Z_](\w*-*\.?)*\w*\b(?!')"
-    params_str = re.sub(words_without_quotes, r"'\g<0>'", params_str) # single quote every string
+    params_list = convert_to_proper_type(quoted)
+    if isinstance(params_list, str):
+        raise ValueError(f'Could not parse parameters string: {params_str!r}')
 
-    bool_regex = r"'\b(true|false)\b'"
-
-    # replace 'null' stemming from empty parameters in config with None
-    config_null = r"'\b(null)\b'"
-    params_str = re.sub(config_null, 'None', params_str)
-
-    def bool_to_capital(match):
-        word = match.group(1)
-        if word.lower() == 'true':
-            return 'True'
-        elif word.lower() == 'false':
-            return 'False'
-
-    params_str = re.sub(bool_regex, bool_to_capital, params_str, flags=re.IGNORECASE)
-
-    params_list = convert_to_proper_type(params_str)
-    params_dict = {param_name: param_val for param_name, param_val in params_list}
-
-    return params_dict
+    return {param_name: param_val for param_name, param_val in params_list}
 
 
 # === Jaccard score calculation utils === #
 
-import pandas as pd
-from sklearn.metrics import jaccard_score
+def load_and_resize(gt_path: str, patch_labels_path: str) -> tuple[np.ndarray, np.ndarray]:
+    """Load predicted patch labels and ground truth resized to the patch grid.
 
-
-def load_and_resize(gt_path: str, patch_labels_path: str) -> tuple[np.array, np.array]:
+    Nearest-neighbour resampling is used so that no new (interpolated) labels
+    appear in the resized ground truth.
+    """
     gt = read_img(gt_path)
     pred = read_img(patch_labels_path)
-    
+
     target_shape = (pred.shape[1], pred.shape[0])
-    gt_pil = Image.fromarray(gt)
-    gt_pil = gt_pil.resize(target_shape)
-    gt_np = np.asarray(gt_pil)
+    gt_np = np.asarray(Image.fromarray(gt).resize(target_shape, Image.Resampling.NEAREST))
     return pred, gt_np
 
-def make_pair_jacc(gt_res, pred, savefile: str = None):
-    
-    # get gt and pred labels
-    gt_lbls = np.unique(gt_res).astype(np.uint8)  
-    pred_lbls = np.unique(pred).astype(np.uint8)
 
-    gt_lbls = gt_lbls[1:]
-    pred_lbls = pred_lbls[1:]
+def pairwise_jaccard(gt_res: np.ndarray, pred: np.ndarray,
+                     gt_lbls: np.ndarray, pred_lbls: np.ndarray) -> np.ndarray:
+    """Jaccard index for every (gt label, pred label) pair.
 
-    # dataframe where jacc scores for all possible gt-pd labels are stored
-    df = pd.DataFrame(columns=tuple([f'pd_{pred_lbl}' for pred_lbl in pred_lbls]))
-    count = 0
-    jaccs = []
+    Computed from a single contingency table instead of one pass over the image
+    per label pair.
+    """
+    gt_flat = gt_res.ravel()
+    pred_flat = pred.ravel()
 
-    for gt_lbl in gt_lbls:
-        gr_tr = np.where(gt_res==gt_lbl, 1, 0).astype(np.uint8)   
+    gt_idx = np.searchsorted(gt_lbls, gt_flat)
+    gt_valid = (gt_idx < len(gt_lbls)) & (gt_lbls[np.minimum(gt_idx, len(gt_lbls) - 1)] == gt_flat)
+    pred_idx = np.searchsorted(pred_lbls, pred_flat)
+    pred_valid = (pred_idx < len(pred_lbls)) & (pred_lbls[np.minimum(pred_idx, len(pred_lbls) - 1)] == pred_flat)
 
-        for pd_lbl in pred_lbls:
-            predict = np.where(pred==pd_lbl, 1, 0).astype(np.uint8)       
-            
-            jacc = jaccard_score(gr_tr, predict, average='micro') # calc jacc score labels=[1], average=None average=None
-            jaccs.append(round(jacc, 3))   
+    both = gt_valid & pred_valid
+    intersection = np.zeros((len(gt_lbls), len(pred_lbls)), dtype=np.int64)
+    np.add.at(intersection, (gt_idx[both], pred_idx[both]), 1)
 
-        df.loc[count] = jaccs
-        jaccs = []
-        count += 1
+    gt_counts = np.bincount(gt_idx[gt_valid], minlength=len(gt_lbls))
+    pred_counts = np.bincount(pred_idx[pred_valid], minlength=len(pred_lbls))
+    union = gt_counts[:, None] + pred_counts[None, :] - intersection
 
-    df['index'] = [f'gt_{gt_lab}' for gt_lab in gt_lbls]
-    df = df.set_index('index', drop=True)
-    df.index.name = None
-    # save df
+    with np.errstate(divide='ignore', invalid='ignore'):
+        jacc = np.where(union > 0, intersection / union, 0.0)
+    return jacc
+
+
+def make_pair_jacc(gt_res: np.ndarray, pred: np.ndarray, savefile: str | None = None) -> pd.DataFrame:
+    """Table of Jaccard scores between every ground truth class and predicted cluster.
+
+    The background label (0) is excluded from both the ground truth and the prediction.
+    """
+    gt_lbls = np.unique(gt_res)
+    pred_lbls = np.unique(pred)
+    gt_lbls = gt_lbls[gt_lbls != BACKGROUND_LABEL]
+    pred_lbls = pred_lbls[pred_lbls != BACKGROUND_LABEL]
+
+    jacc = np.round(pairwise_jaccard(gt_res, pred, gt_lbls, pred_lbls), 3)
+
+    df = pd.DataFrame(jacc,
+                      index=[f'gt_{lbl}' for lbl in gt_lbls],
+                      columns=[f'pd_{lbl}' for lbl in pred_lbls])
+
     if savefile:
         df.to_csv(savefile)
     return df
 
 
-# the number of times we need to iterate over the df
-def calc_times(df):
-    if df.shape[0] == df.shape[1]:
-        times = df.shape[0]
-    else:
-        times = min(df.shape)
-    return times
+def greedy_max_matching(df: pd.DataFrame) -> pd.DataFrame:
+    """Greedily match rows (gt) to columns (pd) by repeatedly taking the largest score.
 
-# dataframe to store gt-pd pairs as well as max Jaccard values
-def make_df_max(times):
-    df_max = pd.DataFrame(columns=['gt', 'pd', 'max_Jacc'])
-    df_max['index'] = range(times)
-    df_max = df_max.set_index('index', drop=True)
-    df_max.index.name = None
-    return df_max
-
-# find out WHAT the the max val is
-def find_max_elem(df):
-    max_elem = df.max().max()
-    return max_elem
-
-# find out WHERE the max val is
-def find_max_elem_ind_col(df, max_elem):
-    for col in df.columns:
-        for ind in df.index:
-            if df.at[ind, col] == max_elem:
-                return ind, col
-            
-# add the pair and the max value to df_max
-def add_to_max(ind, col, df, max_elem, df_max, time):
-    ind, col = find_max_elem_ind_col(df, max_elem)
-    df_max.loc[time] = [ind, col, max_elem]
-
-# drop row and column where the max_elem is located
-def drop_max(df, ind ,col):
-    df.drop(col, axis=1, inplace=True)
-    df.drop(str(ind), axis=0, inplace=True)
-            
-def run_paiwise_max_jacc(gt_path: str, 
-                         patch_labels_path: str, 
-                         savefile_all_pairs: str = 'all_pairs_jacc.csv',
-                         savefile_max_pairs: str = 'pairs_max_jacc.csv'):
+    Each step picks the maximum remaining value (ties resolved column-first, then row),
+    records the pair and removes its row and column.
     """
-    Calculate pairwise greedy cluster matching based off Jaccard scores between classes/clusters. 
+    values = df.to_numpy(dtype=float)
+    rows = list(df.index)
+    cols = list(df.columns)
+    row_alive = np.ones(len(rows), dtype=bool)
+    col_alive = np.ones(len(cols), dtype=bool)
+
+    matches = []
+    for _ in range(min(values.shape)):
+        sub = values[np.ix_(row_alive, col_alive)]
+        alive_rows = np.flatnonzero(row_alive)
+        alive_cols = np.flatnonzero(col_alive)
+        # column-major argmax reproduces the "first column, then first row" tie-breaking
+        flat_idx = int(np.argmax(sub.T))
+        c, r = divmod(flat_idx, sub.shape[0])
+        ri, ci = alive_rows[r], alive_cols[c]
+        matches.append([rows[ri], cols[ci], values[ri, ci]])
+        row_alive[ri] = False
+        col_alive[ci] = False
+
+    return pd.DataFrame(matches, columns=['gt', 'pd', 'max_Jacc'])
+
+
+def run_paiwise_max_jacc(gt_path: str,
+                         patch_labels_path: str,
+                         savefile_all_pairs: str = 'all_pairs_jacc.csv',
+                         savefile_max_pairs: str = 'pairs_max_jacc.csv') -> None:
+    """
+    Calculate pairwise greedy cluster matching based off Jaccard scores between classes/clusters.
 
     Parameters
     ----------
@@ -185,26 +199,16 @@ def run_paiwise_max_jacc(gt_path: str,
     patch_labels_path : str
         Path to the clustering result.
 
-    save_dir : str
-        Directory to save resulting csv with Jaccard scores.
+    savefile_all_pairs : str
+        Where to save the csv with Jaccard scores for all class/cluster pairs.
 
-    Returns
-    -------
-    None
+    savefile_max_pairs : str
+        Where to save the csv with greedily matched pairs.
     """
-    pred, gt_res = load_and_resize(gt_path, patch_labels_path) # load
-    
-    df = make_pair_jacc(gt_res, pred, savefile=savefile_all_pairs) # original df is saved here
-    times = calc_times(df) # the number of times we need to iterate over the df
-    df_max = make_df_max(times) # dataframe to store gt-pd pairs as well as max Jaccard values
-            
-    for time in range(times):
-        max_elem = find_max_elem(df)
-        ind, col = find_max_elem_ind_col(df, max_elem)
-        add_to_max(ind, col, df, max_elem, df_max, time)
-        drop_max(df, ind ,col)
-    
-    df_max.to_csv(savefile_max_pairs) # max parwise Jacc df is saved here
+    pred, gt_res = load_and_resize(gt_path, patch_labels_path)
+
+    df = make_pair_jacc(gt_res, pred, savefile=savefile_all_pairs)
+    greedy_max_matching(df).to_csv(savefile_max_pairs)
 
 
 # === Unsupervised labels remapping utils === #
@@ -213,43 +217,27 @@ def get_class_remapping(pairs_max_jaccard_csv_path: str) -> dict:
     """Return dict pred to true class labels.
     """
     dat = pd.read_csv(pairs_max_jaccard_csv_path)
-    dat = dat[['gt', 'pd', 'max_Jacc']] # TODO: remove hardcoded values
     res = dict()
-    for _, row in dat.iterrows():
-        true = row['gt'].split('_')[-1]
-        pred = row['pd'].split('_')[-1]
-        res[pred] = (true, row['max_Jacc'])
+    for gt, pd_lbl, score in dat[['gt', 'pd', 'max_Jacc']].itertuples(index=False):
+        res[pd_lbl.split('_')[-1]] = (gt.split('_')[-1], score)
     return res
+
 
 def remap_patchimg(patch_img: np.ndarray, class_remapping_dict: dict) -> np.ndarray:
-    """Remap predicted labels based on highest Jacard score with the annotations (ground truth).
+    """Remap predicted labels based on highest Jaccard score with the annotations (ground truth).
+
+    Labels absent from the remapping dict are set to 0 (background).
     """
     res = np.zeros(shape=(patch_img.shape[0], patch_img.shape[1]), dtype=patch_img.dtype)
-    class_vals = np.unique(patch_img.ravel())
-    
-    for class_val in class_vals:
-        if str(class_val) not in class_remapping_dict:
-            # skip labels that didn't get into the csv with the largest Jaccard scores between classes 
+
+    for class_val in np.unique(patch_img):
+        target = class_remapping_dict.get(str(class_val))
+        if target is None:
+            # skip labels that didn't get into the csv with the largest Jaccard scores between classes
             continue
-        class_mask = patch_img == class_val
-        res[class_mask] = int(class_remapping_dict[str(class_val)][0])
+        res[patch_img == class_val] = int(target[0])
     return res
 
-
-# === Interoperability utils === #
-
-# # NOTE: R must be installed on your system to convert
-# import rpy2.robjects as robjects
-
-# def np_to_R(arr_path: str, savepath: str | None = None):
-#     arr = np.load(arr_path)
-#     saveRDS = robjects.r['saveRDS']
-
-#     if not savepath:
-#         savepath = os.path.splitext(arr_path)[0] + '.rds'
-
-#     saveRDS(arr, savepath)
-    
 
 if __name__ == '__main__':
     fire.Fire()

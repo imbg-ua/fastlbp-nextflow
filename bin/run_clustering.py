@@ -2,90 +2,100 @@
 
 import fire
 import numpy as np
-import scanpy as sc
-import anndata as adata
-import hdbscan
-from sklearn.cluster import KMeans, AffinityPropagation
-from sklearn.mixture import GaussianMixture
 
 import workflow_utils as ut
 
 
+DEFAULT_METHOD = 'hdbscan'
+
+
 def run_hdbscan(
-    np_data_path: str, 
-    min_samples=1, 
-    min_cluster_size=5, 
+    np_data_path: str,
+    min_samples=1,
+    min_cluster_size=5,
     cluster_selection_epsilon=0.0,
     gen_min_span_tree=True,
-    savefile: str='clustering_labels.npy', 
+    savefile: str = 'clustering_labels.npy',
     **kwargs) -> None:
+    import hdbscan
 
     data = np.load(np_data_path)
-    hdbscan_labels = hdbscan.HDBSCAN(min_samples=min_samples, min_cluster_size=min_cluster_size, **kwargs).fit_predict(data)
+    hdbscan_labels = hdbscan.HDBSCAN(min_samples=min_samples,
+                                     min_cluster_size=min_cluster_size,
+                                     cluster_selection_epsilon=cluster_selection_epsilon,
+                                     gen_min_span_tree=gen_min_span_tree,
+                                     **kwargs).fit_predict(data)
     np.save(savefile, hdbscan_labels)
 
+
 def run_kmeans(
-    np_data_path: str, 
-    savefile: str='clustering_labels.npy', 
+    np_data_path: str,
+    savefile: str = 'clustering_labels.npy',
     **kwargs) -> None:
+    from sklearn.cluster import KMeans
+
     data = np.load(np_data_path)
-    kmeans_labels = KMeans(**kwargs).fit_predict(data)
-    np.save(savefile, kmeans_labels)
-    
+    np.save(savefile, KMeans(**kwargs).fit_predict(data))
+
+
 def run_affinity_propagation(
-    np_data_path: str, 
-    savefile: str='clustering_labels.npy', 
+    np_data_path: str,
+    savefile: str = 'clustering_labels.npy',
     **kwargs) -> None:
+    from sklearn.cluster import AffinityPropagation
+
     data = np.load(np_data_path)
-    affprop_labels = AffinityPropagation(**kwargs).fit_predict(data)
-    np.save(savefile, affprop_labels)
+    np.save(savefile, AffinityPropagation(**kwargs).fit_predict(data))
+
 
 def run_gaussian_mixture(
-    np_data_path: str, 
-    savefile: str='clustering_labels.npy', 
+    np_data_path: str,
+    savefile: str = 'clustering_labels.npy',
     **kwargs) -> None:
+    from sklearn.mixture import GaussianMixture
+
     data = np.load(np_data_path)
-    gauss_mix_labels = GaussianMixture(**kwargs).fit_predict(data)
-    np.save(savefile, gauss_mix_labels)
-    
+    np.save(savefile, GaussianMixture(**kwargs).fit_predict(data))
+
+
 def run_leiden(
-    np_data_path: str, 
-    savefile: str='clustering_labels.npy', 
+    np_data_path: str,
+    n_neighbors: int = 10,
+    resolution: float = 1.0,
+    savefile: str = 'clustering_labels.npy',
     **kwargs) -> None:
+    import anndata as adata
+    import scanpy as sc
+
     data = np.load(np_data_path)
     ad = adata.AnnData(X=data)
-    sc.pp.neighbors(ad, n_neighbors=10, use_rep='X')
-    sc.tl.leiden(ad, resolution=1.0)
-    lied_clust = ad.obs['leiden']
-    leid_clust = np.array([int(x) for x in lied_clust])
-    np.save(savefile, leid_clust)
+    sc.pp.neighbors(ad, n_neighbors=n_neighbors, use_rep='X')
+    sc.tl.leiden(ad, resolution=resolution, **kwargs)
+    np.save(savefile, ad.obs['leiden'].astype(int).to_numpy())
+
+
+CLUSTERING_METHODS = {
+    'k_means': run_kmeans,
+    'hdbscan': run_hdbscan,
+    'leiden': run_leiden,
+    'affinity_propagation': run_affinity_propagation,
+    'gaussian_mixture': run_gaussian_mixture,
+}
+
 
 def main(np_data_path: str, params_str: str) -> None:
     params_dict = ut.parse_params_str(params_str)
-    try:
-        method = params_dict.pop('method')
-    except KeyError:
-        # default clustering method
-        # TODO: remove default value?
-        method = 'hdbscan'    
+    # TODO: remove default value?
+    method = params_dict.pop('method', DEFAULT_METHOD)
 
-    if method == 'k_means':
-        run_kmeans(np_data_path=np_data_path,
-                    **params_dict)
-    elif method == 'hdbscan':
-        run_hdbscan(np_data_path=np_data_path,
-                    **params_dict)
-    elif method == 'leiden':
-        run_leiden(np_data_path=np_data_path,
-                    **params_dict)
-    elif method == 'affinity_propagation':
-        run_affinity_propagation(np_data_path=np_data_path, 
-                                 **params_dict)
-    elif method == 'gaussian_mixture':
-        run_gaussian_mixture(np_data_path=np_data_path, 
-                             **params_dict)
-    else:
-        raise ValueError(f'Clustering method \"{method}\" is not a valid option.')
+    try:
+        run_method = CLUSTERING_METHODS[method]
+    except KeyError:
+        raise ValueError(f'Clustering method "{method}" is not a valid option. '
+                         f'Available methods: {list(CLUSTERING_METHODS)}') from None
+
+    run_method(np_data_path=np_data_path, **params_dict)
+
 
 if __name__ == '__main__':
     fire.Fire(main)

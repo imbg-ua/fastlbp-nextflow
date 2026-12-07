@@ -1,4 +1,4 @@
-#!/usr/bin/env/ nextflow
+#!/usr/bin/env nextflow
 
 // TODO: add workflows for the case when clustering is not the final step
 // (RunClusteringAndPrepareForNextStep)
