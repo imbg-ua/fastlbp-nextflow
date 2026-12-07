@@ -1,0 +1,9 @@
+# Apply trained bundles to new slides: samples with an AnnData are evaluated, image-only
+# samples (role: predict) get whole-slide expression maps.
+mode: spatial_predict
+samplesheet: templates/spatial_samplesheet.csv
+models: "results_spatial/spatial/models/*__all__ridge.model.joblib"
+outdir: results_predict
+ncpus: 8
+spatial:
+  prediction: {min_tissue_frac: 0.5}

@@ -1,0 +1,7 @@
+sample,adata,image,role,group,mpp,image_scale,image_transform,reference_image,reference_target
+slide1,data/slide1.h5ad,data/slide1_fullres.tif,train,patient1,,,,,
+slide2,data/slide2.h5ad,data/slide2_fullres.tif,train,patient1,,,,,
+slide3,data/slide3.h5ad,,train,patient2,,,,,
+slide4,data/slide4.h5ad,,train,patient2,,,,,
+slide5,data/slide5.h5ad,data/slide5_fullres.tif,test,patient3,,,,,
+he_only,,data/new_he_slide.tif,predict,,0.5,,,data/new_he_slide_ish_GFAP.jpg,GFAP

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="fastlbp-nextflow">
+<meta name="author" content="Dmytro Horyslavets, IMBG, Kyiv, Ukraine, nepotlet@gmail.com">
+<title>{{ title }}</title>
+<style>{{ css | safe }}</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<div class="layout">
+  <nav class="side" aria-label="Report sections">
+    <div class="brand">fastLBP pipeline</div>
+    <div class="sub">{{ subtitle }}</div>
+    {% for item in nav %}
+    <a href="#{{ item.id }}" class="{{ 'l2' if item.level == 2 else '' }}">{{ item.title }}</a>
+    {% endfor %}
+    <div class="tools">
+      <button class="ghost" onclick="toggleTheme()" title="Switch light/dark theme">◐ theme</button>
+      <button class="ghost" onclick="expandAll(true)">expand all</button>
+      <button class="ghost" onclick="expandAll(false)">collapse</button>
+      <button class="ghost" onclick="window.print()">print</button>
+    </div>
+  </nav>
+  <main>
+    <header class="hero">
+      <h1>{{ title }}</h1>
+      <p>{{ description }}</p>
+      {% if chips %}<div class="chips">{% for c in chips %}<span class="chip">{{ c }}</span>{% endfor %}</div>{% endif %}
+    </header>
+    {% block content %}
+    {% for s in sections %}
+    <section id="{{ s.id }}">
+      <h2>{{ s.title }}</h2>
+      {% if s.lead %}<p class="lead">{{ s.lead | safe }}</p>{% endif %}
+      {{ s.html | safe }}
+    </section>
+    {% endfor %}
+    {% endblock %}
+    <footer>
+      Generated {{ generated }} by <a href="https://github.com/imbg-ua/fastlbp-nextflow">fastlbp-nextflow</a>
+      {% if version %}v{{ version }}{% endif %}. Self-contained report: all figures are embedded; full tables are in the results folder.
+    </footer>
+  </main>
+</div>
+<div id="lb" onclick="this.style.display='none'"><img alt="enlarged figure"></div>
+<script>{{ js | safe }}</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

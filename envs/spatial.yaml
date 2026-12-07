@@ -1,0 +1,30 @@
+# Environment for the spatial transcriptomics modes (`--mode spatial` / `--mode spatial_predict`).
+# NOTE: pandas is kept < 3 because fastlbp 0.3.4 `run_patch_fastlbp` fails with pandas >= 3.
+name: fastlbp_spatial
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pip
+  - python-igraph=0.11.8
+  - leidenalg=0.10.2
+  - pip:
+      - fastlbp==0.3.4
+      - numpy==2.0.2
+      - pandas==2.2.3
+      - scipy==1.14.1
+      - scikit-learn==1.5.2
+      - scikit-image==0.24.0
+      - anndata==0.11.1
+      - scanpy==1.10.4
+      - umap-learn==0.5.7
+      - statsmodels==0.14.4
+      - gseapy==1.1.4
+      - matplotlib==3.9.3
+      - pillow==11.0.0
+      - tifffile==2024.9.20
+      - jinja2==3.1.4
+      - joblib==1.4.2
+      - requests==2.32.3
+      - fire==0.7.0

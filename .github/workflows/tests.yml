@@ -24,3 +24,22 @@ jobs:
 
       - name: Run unit tests
         run: pytest
+
+  spatial-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: envs/spatial.yaml
+          cache-environment: true
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Run spatial unit tests
+        run: pytest tests/unit/test_spatial_units.py tests/unit/test_spatial_pipeline.py

@@ -1,0 +1,35 @@
+# Spatial environment + PyTorch/timm for deep-learning feature extractors
+# (`extractor: {name: timm, model: ...}`). CPU build by default; for GPUs install a CUDA build of torch.
+# Gated Hugging Face models (e.g. UNI, H-optimus) need `huggingface-cli login` / HF_TOKEN.
+name: fastlbp_deep
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pip
+  - python-igraph=0.11.8
+  - leidenalg=0.10.2
+  - pip:
+    - fastlbp==0.3.4
+    - numpy==2.0.2
+    - pandas==2.2.3
+    - scipy==1.14.1
+    - scikit-learn==1.5.2
+    - scikit-image==0.24.0
+    - anndata==0.11.1
+    - scanpy==1.10.4
+    - umap-learn==0.5.7
+    - statsmodels==0.14.4
+    - gseapy==1.1.4
+    - matplotlib==3.9.3
+    - pillow==11.0.0
+    - tifffile==2024.9.20
+    - jinja2==3.1.4
+    - joblib==1.4.2
+    - requests==2.32.3
+    - fire==0.7.0
+    - --extra-index-url https://download.pytorch.org/whl/cpu
+    - torch==2.5.1
+    - timm==1.0.12
+    - huggingface_hub==0.26.5
